@@ -90,17 +90,40 @@ func base32Encode(_ d: Data) -> String {
     return out
 }
 
-func hmac(_ algo: String, key: Data, msg: Data) -> Data {
-    let k = SymmetricKey(data: key)
-    switch algo {
-    case "SHA256": return Data(HMAC<SHA256>.authenticationCode(for: msg, using: k))
-    case "SHA512": return Data(HMAC<SHA512>.authenticationCode(for: msg, using: k))
-    case "MD5": return Data(HMAC<Insecure.MD5>.authenticationCode(for: msg, using: k))
-    default: return Data(HMAC<Insecure.SHA1>.authenticationCode(for: msg, using: k))
+/// OTP 해시 알고리즘. 모르는 값은 만들 수 없게 해서 SHA1 로 조용히 바뀌는 일을 막음.
+enum OTPAlgo: String {
+    case sha1 = "SHA1", sha256 = "SHA256", sha512 = "SHA512", md5 = "MD5"
+
+    /// otpauth:// 의 algorithm 값 해석. "sha-256", "HmacSHA256" 같은 표기도 받고, 모르는 값은 nil.
+    init?(uriValue: String) {
+        var k = uriValue.uppercased().filter { $0.isLetter || $0.isNumber }
+        if k.hasPrefix("HMAC") { k.removeFirst(4) }
+        self.init(rawValue: k)
+    }
+
+    /// 구글 OTP 내보내기(protobuf)의 Algorithm 값. 0(미지정)은 SHA1, 모르는 값은 nil.
+    init?(migrationValue v: UInt64) {
+        switch v {
+        case 0, 1: self = .sha1
+        case 2: self = .sha256
+        case 3: self = .sha512
+        case 4: self = .md5
+        default: return nil
+        }
     }
 }
 
-func totp(key: Data, at t: Date, digits: Int = 6, period: Int = 30, algo: String = "SHA1") -> String {
+func hmac(_ algo: OTPAlgo, key: Data, msg: Data) -> Data {
+    let k = SymmetricKey(data: key)
+    switch algo {
+    case .sha1: return Data(HMAC<Insecure.SHA1>.authenticationCode(for: msg, using: k))
+    case .sha256: return Data(HMAC<SHA256>.authenticationCode(for: msg, using: k))
+    case .sha512: return Data(HMAC<SHA512>.authenticationCode(for: msg, using: k))
+    case .md5: return Data(HMAC<Insecure.MD5>.authenticationCode(for: msg, using: k))
+    }
+}
+
+func totp(key: Data, at t: Date, digits: Int = 6, period: Int = 30, algo: OTPAlgo = .sha1) -> String {
     var counter = UInt64(max(0, t.timeIntervalSince1970) / Double(period)).bigEndian
     let msg = Data(bytes: &counter, count: 8)
     let mac = [UInt8](hmac(algo, key: key, msg: msg))
@@ -125,7 +148,7 @@ struct Account {
     var secret: Data
     var digits = 6
     var period = 30
-    var algo = "SHA1"
+    var algo = OTPAlgo.sha1
     var isTOTP = true
     var color: Int? = nil
 
@@ -188,7 +211,12 @@ func parseURI(_ s: String) -> [Account] {
         a.isTOTP = c.host == "totp"
         if let d = q["digits"].flatMap(Int.init), (6...8).contains(d) { a.digits = d }
         if let p = q["period"].flatMap(Int.init), (1...3600).contains(p) { a.period = p }
-        if let al = q["algorithm"]?.uppercased() { a.algo = al }
+        // 모르는 알고리즘이면 계정을 받지 않음 (틀린 번호를 보여주는 것보다 나음).
+        // 키체인에 저장된 줄이라면 loadStore 가 extra 로 그대로 보존함.
+        if let raw = q["algorithm"], !raw.isEmpty {
+            guard let al = OTPAlgo(uriValue: raw) else { return [] }
+            a.algo = al
+        }
         if let ci = q["color"].flatMap(Int.init), palette.indices.contains(ci) { a.color = ci }
         // "발급자:계정" 형식의 이름에서 중복 제거
         if !a.issuer.isEmpty && a.name.hasPrefix(a.issuer + ":") { a.name = String(a.name.dropFirst(a.issuer.count + 1)) }
@@ -202,19 +230,21 @@ func parseURI(_ s: String) -> [Account] {
         for (num, _, bytes) in top where num == 1 {
             guard let f = protoFields(bytes) else { continue }
             var a = Account(name: "", issuer: "", secret: Data())
+            var algoOK = true
             for (n, v, b) in f {
                 switch n {
                 case 1: a.secret = Data(b)
                 case 2: a.name = clean(String(decoding: b, as: UTF8.self))
                 case 3: a.issuer = clean(String(decoding: b, as: UTF8.self))
-                case 4: a.algo = [1: "SHA1", 2: "SHA256", 3: "SHA512", 4: "MD5"][v] ?? "SHA1"
+                case 4:
+                    if let al = OTPAlgo(migrationValue: v) { a.algo = al } else { algoOK = false }
                 case 5: a.digits = v == 2 ? 8 : 6
                 case 6: a.isTOTP = v != 1   // 1 = HOTP
                 default: break
                 }
             }
             if !a.issuer.isEmpty && a.name.hasPrefix(a.issuer + ":") { a.name = String(a.name.dropFirst(a.issuer.count + 1)) }
-            if !a.secret.isEmpty { result.append(a) }
+            if algoOK && !a.secret.isEmpty { result.append(a) }
         }
         return result
     }
@@ -231,7 +261,7 @@ func makeURI(_ a: Account) -> String {
         URLQueryItem(name: "issuer", value: a.issuer),
         URLQueryItem(name: "digits", value: String(a.digits)),
         URLQueryItem(name: "period", value: String(a.period)),
-        URLQueryItem(name: "algorithm", value: a.algo),
+        URLQueryItem(name: "algorithm", value: a.algo.rawValue),
     ]
     if let ci = a.color { items.append(URLQueryItem(name: "color", value: String(ci))) }
     c.queryItems = items
@@ -376,19 +406,31 @@ let args = CommandLine.arguments
 if args.contains("--selftest") {
     let k = Data("12345678901234567890".utf8)
     let k256 = Data("12345678901234567890123456789012".utf8)
-    var ok = totp(key: k, at: Date(timeIntervalSince1970: 59), digits: 8) == "94287082"
-        && totp(key: k, at: Date(timeIntervalSince1970: 1111111109), digits: 8) == "07081804"
-        && totp(key: k256, at: Date(timeIntervalSince1970: 59), digits: 8, algo: "SHA256") == "46119246"
-        && base32Decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") == k
+    let k512 = Data("1234567890123456789012345678901234567890123456789012345678901234".utf8)
+    // RFC 6238 부록 B 테스트 값 (SHA1 · SHA256 · SHA512, 8자리)
+    let rfc: [(TimeInterval, String, String, String)] = [
+        (59, "94287082", "46119246", "90693936"),
+        (1111111109, "07081804", "68084774", "25091201"),
+        (20000000000, "65353130", "77737706", "47863826"),
+    ]
+    var ok = true
+    for (t, s1, s256, s512) in rfc {
+        let d = Date(timeIntervalSince1970: t)
+        ok = ok && totp(key: k, at: d, digits: 8) == s1
+        ok = ok && totp(key: k256, at: d, digits: 8, algo: .sha256) == s256
+        ok = ok && totp(key: k512, at: d, digits: 8, algo: .sha512) == s512
+    }
+    ok = ok && base32Decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ") == k
     for n in 0..<40 {   // base32 왕복
         let d = Data((0..<n).map { UInt8(truncatingIfNeeded: $0 &* 37 &+ 11) })
         ok = ok && base32Decode(base32Encode(d)) == d
     }
     // 여러 계정 저장 형식 왕복 (이름에 한글·공백·특수문자, 색상)
     let list = [Account(name: "me@example.com", issuer: "Company VPN", secret: k, color: 3),
-                Account(name: "깃허브 계정 & test/1", issuer: "", secret: k256, digits: 8, period: 60, algo: "SHA256")]
+                Account(name: "깃허브 계정 & test/1", issuer: "", secret: k256, digits: 8, period: 60, algo: .sha256),
+                Account(name: "x", issuer: "Y", secret: k512, algo: .sha512)]
     let back = list.map(makeURI).joined(separator: "\n").split(separator: "\n").flatMap { parseURI(String($0)) }
-    ok = ok && back.count == 2 && zip(list, back).allSatisfy {
+    ok = ok && back.count == list.count && zip(list, back).allSatisfy {
         $0.secret == $1.secret && $0.name == $1.name && $0.issuer == $1.issuer && $0.color == $1.color
             && $0.digits == $1.digits && $0.period == $1.period && $0.algo == $1.algo
     }
@@ -396,6 +438,29 @@ if args.contains("--selftest") {
     ok = ok && parseURI("otpauth-migration://offline?data=%%%").isEmpty      // 잘못된 입력에 죽지 않기
     ok = ok && parseURI("otpauth-migration://offline?data=CgY=").isEmpty
     ok = ok && parseURI("otpauth://hotp/x?secret=GEZDGNBV").first?.isTOTP == false
+    // algorithm 값: 흔한 다른 표기는 정규화, 모르는 값은 거부 (예전엔 SHA1 로 조용히 바뀌었음)
+    let algoCases: [(String, OTPAlgo?)] = [
+        ("SHA1", .sha1), ("sha256", .sha256), ("SHA-256", .sha256), ("sha_512", .sha512),
+        ("HmacSHA512", .sha512), ("md5", .md5), ("SHA3-256", nil), ("SHA224", nil), ("BLAKE2", nil),
+    ]
+    for (v, want) in algoCases {
+        ok = ok && parseURI("otpauth://totp/x?secret=GEZDGNBV&algorithm=\(v)").first?.algo == want
+    }
+    ok = ok && parseURI("otpauth://totp/x?secret=GEZDGNBV&algorithm=").first?.algo == .sha1   // 빈 값은 기본값
+    ok = ok && parseURI("otpauth://totp/x?secret=GEZDGNBV").first?.algo == .sha1
+    // 구글 OTP 내보내기 샘플: SHA1·6자리 / SHA512·8자리(한글 발급자) / 모르는 알고리즘(7) 계정은 건너뜀
+    let mig = parseURI("otpauth-migration://offline?data="
+        + "CkAKFDEyMzQ1Njc4OTAxMjM0NTY3ODkwEhlFeGFtcGxlOmFsaWNlQGV4YW1wbGUuY29tGgdFeGFtcGxlIAEoATACClgKQDEy"
+        + "MzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyMzQSA2JvYhoJ6rmD"
+        + "7ZeI67iMIAMoAjACCjEKIDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDEyEgVjYXJvbBoAIAcoATACEAEYASAAKJWa7zo%3D")
+    ok = ok && mig.count == 2
+    if mig.count == 2 {
+        ok = ok && mig[0].secret == k && mig[0].name == "alice@example.com" && mig[0].issuer == "Example"
+        ok = ok && mig[0].algo == .sha1 && mig[0].digits == 6 && mig[0].isTOTP
+        ok = ok && mig[1].secret == k512 && mig[1].name == "bob" && mig[1].issuer == "깃허브"
+        ok = ok && mig[1].algo == .sha512 && mig[1].digits == 8 && mig[1].isTOTP
+        ok = ok && mig[1].code(at: Date(timeIntervalSince1970: 59)) == "90693936"
+    }
     print(ok ? "selftest ok" : "selftest FAILED")
     exit(ok ? 0 : 1)
 }
@@ -984,6 +1049,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let found = accountsInImage(url)
         guard !found.isEmpty else {
+            if readQRCodes(url).contains(where: { $0.hasPrefix("otpauth") }) {
+                _ = alert("지원하지 않는 OTP 형식이에요",
+                          "QR은 읽었지만 해시 알고리즘(SHA1·SHA256·SHA512·MD5 외)이나 형식을 지원하지 않아요.")
+                return
+            }
             _ = alert("QR 코드를 찾지 못했어요",
                       "QR이 크고 선명하게, 정면에서 찍힌 사진으로 다시 시도해 주세요.\n(구글 OTP → 계정 이전 → 계정 내보내기 화면의 QR)")
             return
@@ -1071,6 +1141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if raw.hasPrefix("otpauth"), let a = parseURI(raw).first(where: { $0.isTOTP }) {
             acc = a
             if !name.isEmpty { acc.name = name; acc.issuer = "" }
+        } else if raw.hasPrefix("otpauth") {
+            _ = alert("이 otpauth 주소는 쓸 수 없어요", "비밀키가 없거나, TOTP가 아니거나, 지원하지 않는 알고리즘(SHA1·SHA256·SHA512·MD5 외)이에요.")
+            return
         } else if let key = base32Decode(raw), key.count >= 10 {
             acc = Account(name: name.isEmpty ? "OTP \(store.accounts.count + 1)" : name, issuer: "", secret: key)
         } else {
