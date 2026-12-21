@@ -1,0 +1,12 @@
+# 빌드 결과물
+menubar/build/
+
+# macOS
+.DS_Store
+
+# 실수로 넣지 않도록: QR 사진·스크린샷에는 OTP 비밀키가 들어 있음
+*.jpg
+*.jpeg
+*.heic
+*.HEIC
+*-qr.png
