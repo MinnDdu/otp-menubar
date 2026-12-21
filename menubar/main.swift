@@ -1,4 +1,4 @@
-// VPN OTP — 메뉴 막대에서 여러 TOTP(구글 OTP) 번호를 보여주고, 고른 번호를 복사하는 작은 앱.
+// otp-menubar — 메뉴 막대에서 여러 TOTP(구글 OTP) 번호를 보여주고, 고른 번호를 복사하는 작은 앱.
 //
 // 사용
 // - 메뉴 막대 🔑 클릭 또는 ⌃⌥O → 계정 목록 (닫기: esc)
@@ -22,6 +22,8 @@ import ServiceManagement
 import UniformTypeIdentifiers
 import Vision
 
+// 키체인 서비스 이름과 번들 ID(local.vpn-otp)는 앱 이름을 바꾼 뒤에도 그대로 둡니다.
+// 바꾸면 기존에 저장한 계정을 새 앱이 찾지 못합니다.
 #if DEBUG
 let env = ProcessInfo.processInfo.environment
 let service = env["OTP_SERVICE"] ?? "local.vpn-otp"
@@ -343,7 +345,7 @@ func kcWrite(_ value: String) -> OSStatus {
     if st != errSecItemNotFound { return st }
     var q = kcQuery(forAdd: true)
     q[kSecValueData as String] = Data(value.utf8)
-    q[kSecAttrLabel as String] = "VPN OTP"
+    q[kSecAttrLabel as String] = "otp-menubar"
     return SecItemAdd(q as CFDictionary, nil)
 }
 
@@ -652,7 +654,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var checkIcon = symbol("checkmark.circle.fill")
 
     func symbol(_ name: String) -> NSImage? {
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: "VPN OTP")
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: "otp-menubar")
         img?.isTemplate = true
         return img
     }
@@ -673,7 +675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         item.button?.image = keyIcon
-        item.button?.toolTip = "VPN OTP (⌃⌥O)"
+        item.button?.toolTip = "otp-menubar (⌃⌥O)"
         menu.autoenablesItems = false
         menu.delegate = self
         item.menu = menu
@@ -1224,7 +1226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try svc.register()
             }
             if svc.status == .requiresApproval,
-               alert("로그인 항목 승인이 필요해요", "시스템 설정 → 일반 → 로그인 항목에서 'VPN OTP'를 켜 주세요.",
+               alert("로그인 항목 승인이 필요해요", "시스템 설정 → 일반 → 로그인 항목에서 'otp-menubar'를 켜 주세요.",
                      buttons: ["설정 열기", "나중에"]) == .alertFirstButtonReturn {
                 SMAppService.openSystemSettingsLoginItems()
             }

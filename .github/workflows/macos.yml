@@ -31,10 +31,10 @@ jobs:
         run: ./build.sh
 
       - name: Selftest (release build)
-        run: '"build/VPN OTP.app/Contents/MacOS/VPNOTP" --selftest'
+        run: 'build/otp-menubar.app/Contents/MacOS/otp-menubar --selftest'
 
       - name: Test build
         run: ./build.sh test
 
       - name: Selftest (test build)
-        run: build/VPNOTP-debug --selftest
+        run: build/otp-menubar-debug --selftest

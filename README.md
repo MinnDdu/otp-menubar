@@ -1,7 +1,6 @@
 # otp-menubar
 
-맥 메뉴 막대에서 구글 OTP(TOTP) 번호를 바로 보고 복사하는 작은 앱입니다. 설치하면 **VPN OTP**라는 이름으로 실행됩니다.
-VPN 접속할 때마다 폰을 꺼내 OTP를 보는 게 번거로워서 만들었습니다.
+맥 메뉴 막대에서 구글 OTP(TOTP) 번호를 바로 보고 복사하는 작은 앱입니다. VPN 접속할 때마다 폰을 꺼내 OTP를 보는 게 번거로워서 만들었습니다.
 
 <img src="preview/dark.png" width="340" alt="메뉴 미리보기 (다크 모드)"> <img src="preview/light.png" width="340" alt="메뉴 미리보기 (라이트 모드)">
 
@@ -12,7 +11,17 @@ VPN 접속할 때마다 폰을 꺼내 OTP를 보는 게 번거로워서 만들�
 
 ## 설치
 
-Xcode 또는 Command Line Tools(`xcode-select --install`)가 필요합니다. macOS 13 이상.
+맥(macOS 13 이상)에서 소스를 받아 직접 빌드합니다. 5분 정도 걸리고, Apple 개발자 계정은 필요 없습니다.
+
+**1. 빌드 도구 설치 (처음 한 번)**
+터미널(응용 프로그램 → 유틸리티 → 터미널)을 열고 아래를 입력한 뒤, 뜨는 창에서 **설치**를 누릅니다.
+Xcode가 이미 있거나 "already installed"라고 나오면 건너뛰세요.
+
+```bash
+xcode-select --install
+```
+
+**2. 받아서 빌드·설치**
 
 ```bash
 git clone https://github.com/MinnDdu/otp-menubar.git
@@ -20,11 +29,24 @@ cd otp-menubar/menubar
 ./build.sh install
 ```
 
-`~/Applications/VPN OTP.app` 에 설치되고 바로 실행됩니다. 메뉴 막대에 🔑 아이콘이 생깁니다.
+`git`이 없다면 GitHub 페이지의 **Code → Download ZIP**으로 받아 압축을 풀고, 터미널에서
+`cd ~/Downloads/otp-menubar-main/menubar` 로 이동한 뒤 `zsh build.sh install` 을 실행해도 됩니다.
+
+`~/Applications/otp-menubar.app` 에 설치되고 바로 실행됩니다. 메뉴 막대에 🔑 아이콘이 생깁니다.
 로그인할 때 자동으로 켜려면 메뉴의 **로그인 시 자동 실행**을 켜세요.
 
-> 미리 빌드한 .app 은 배포하지 않습니다. 직접 빌드하면 내 맥에서 서명되므로 Gatekeeper 경고 없이 실행되고,
-> 무엇이 들어 있는지 소스로 확인할 수 있습니다.
+**"확인되지 않은 개발자" 경고가 뜨면**
+직접 빌드한 앱은 내 맥에서 서명되므로 보통 경고가 뜨지 않습니다. 그래도 "열 수 없습니다" 창이 뜨면
+(예: 다른 사람이 빌드한 .app을 받아서 실행한 경우) **완료**를 누르고
+**시스템 설정 → 개인정보 보호 및 보안** 맨 아래의 **그래도 열기** → 로그인 암호 입력 → **열기**를 누르세요.
+한 번 허용하면 다음부터는 묻지 않습니다.
+
+> 미리 빌드한 .app 은 배포하지 않습니다. 직접 빌드하면 무엇이 들어 있는지 소스로 확인할 수 있고,
+> 다른 사람이 만든 실행 파일에 OTP 비밀키를 맡기지 않아도 됩니다.
+
+**업데이트**: `otp-menubar` 폴더에서 `git pull` 후 `menubar/build.sh install` 을 다시 실행하면 됩니다.
+예전 이름(**VPN OTP**)으로 설치했던 경우 새 빌드가 옛 앱을 지우고 등록한 계정은 그대로 이어받습니다.
+(다시 빌드할 때처럼 메뉴에 "🔒 키체인 접근 허용하기…"가 한 번 보일 수 있습니다. 아래 "자주 생기는 일" 참고)
 
 ## 사용법
 
@@ -45,7 +67,7 @@ cd otp-menubar/menubar
 
 ## 보안
 
-- **비밀키는 macOS 키체인에만 저장**됩니다 (서비스 이름 `local.vpn-otp`). 키체인 접근 목록에 이 앱만 들어가므로,
+- **비밀키는 macOS 키체인에만 저장**됩니다 (서비스 이름 `local.vpn-otp`, 예전 앱 이름에서 온 값이라 그대로 둡니다). 키체인 접근 목록에 이 앱만 들어가므로,
   다른 프로그램(터미널의 `security` 명령이나 악성 스크립트 포함)이 읽으려 하면 macOS가 로그인 암호를 묻습니다.
 - 비밀키나 번호를 꺼내는 명령줄 옵션이 없습니다. 네트워크를 전혀 쓰지 않습니다.
 - 복사한 번호는 유니버설 클립보드로 다른 기기에 넘어가지 않고, 클립보드 관리 앱(Raycast, Alfred, Maccy 등)에
@@ -65,17 +87,17 @@ cd otp-menubar/menubar
 
 ## 지우기
 
-1. 🔑 → 종료, `~/Applications/VPN OTP.app` 삭제
-2. 키체인 접근 앱에서 `local.vpn-otp` 항목 삭제 (등록한 비밀키가 모두 지워집니다)
+1. 🔑 → 종료, `~/Applications/otp-menubar.app` 삭제
+2. 키체인 접근 앱에서 `local.vpn-otp` 항목 삭제 (이름은 `otp-menubar` 또는 예전 이름 `VPN OTP`로 보입니다. 등록한 비밀키가 모두 지워집니다)
 
 ## 개발
 
 ```bash
 cd menubar
-./build.sh            # 빌드만 (build/VPN OTP.app)
+./build.sh            # 빌드만 (build/otp-menubar.app)
 ./build.sh install    # 빌드 후 ~/Applications 에 설치
-./build.sh test       # 테스트 빌드 (build/VPNOTP-debug, 테스트 옵션 포함)
-"build/VPN OTP.app/Contents/MacOS/VPNOTP" --selftest   # RFC 6238 테스트 값 등 자체 검사
+./build.sh test       # 테스트 빌드 (build/otp-menubar-debug, 테스트 옵션 포함)
+build/otp-menubar.app/Contents/MacOS/otp-menubar --selftest   # RFC 6238 테스트 값 등 자체 검사
 ```
 
 테스트 빌드는 `OTP_TEST_KEYCHAIN` 환경 변수로 별도 테스트 키체인을 쓸 수 있고,
