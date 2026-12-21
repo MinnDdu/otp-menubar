@@ -1,0 +1,40 @@
+name: macOS build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: menubar
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          swiftc --version
+
+      - name: Release build
+        run: ./build.sh
+
+      - name: Selftest (release build)
+        run: '"build/VPN OTP.app/Contents/MacOS/VPNOTP" --selftest'
+
+      - name: Test build
+        run: ./build.sh test
+
+      - name: Selftest (test build)
+        run: build/VPNOTP-debug --selftest
